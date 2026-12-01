@@ -1,0 +1,26 @@
+{
+  "name": "jardin-valencia",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Jardín en Valencia: cuidado de plantas con avisos locales a las 8:00",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --target=es2019 --outfile=www/app.js",
+    "test": "node --test",
+    "sync": "npm run build && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.3.7",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.3.7",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.3.7",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.8",
+    "jsdom": "^31.0.1"
+  }
+}

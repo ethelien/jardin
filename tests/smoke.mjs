@@ -1,0 +1,33 @@
+import "fake-indexeddb/auto";
+import { JSDOM } from "jsdom";
+import fs from "node:fs";
+const html = fs.readFileSync("www/index.html", "utf8").replace(/<script[^>]*src="app.js"[^>]*><\/script>/, "");
+const dom = new JSDOM(html, { url: "https://localhost/", runScripts: "outside-only", pretendToBeVisual: true });
+const w = dom.window;
+w.indexedDB = indexedDB; w.IDBKeyRange = IDBKeyRange; w.URL.createObjectURL = () => "blob:x"; w.scrollTo = () => {};
+w.fetch = async u => ({ ok: true, json: async () => { const d = []; for (let i = 0; i < 10; i++) { const t = new Date(Date.now() + (i - 2) * 864e5).toISOString().slice(0, 10); d.push(t); }
+  return { daily: { time: d, temperature_2m_max: d.map(() => 15), temperature_2m_min: d.map(() => 4), precipitation_sum: d.map((_, i) => i === 3 ? 10 : 0), precipitation_probability_max: d.map((_, i) => i === 3 ? 80 : 5), wind_gusts_10m_max: d.map(() => 30), et0_fao_evapotranspiration: d.map(() => 1.2) } }; } });
+const errs = []; w.addEventListener("error", e => errs.push(e.message || String(e.error)));
+w.eval(fs.readFileSync("www/app.js", "utf8"));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+await sleep(1500);
+const doc = w.document, txt = () => doc.querySelector("#view").textContent;
+const log = (k, v) => console.log(k.padEnd(28), v);
+log("Hoy (sembrado)", /Jazmín chino/.test(txt()) ? "OK" : "FALLA: " + txt().slice(0, 120));
+for (const v of ["jardin", "calendario", "ajustes", "hoy"]) { doc.querySelector(`nav button[data-v=${v}]`).click(); await sleep(150); log("vista " + v, txt().length > 20 ? "OK (" + txt().length + " car.)" : "FALLA vacía"); }
+doc.querySelector(`nav button[data-v=jardin]`).click(); await sleep(100);
+[...doc.querySelectorAll("button")].find(b => b.textContent === "Añadir planta").click(); await sleep(100);
+const sheet = doc.querySelector(".sheet"); log("abrir hoja nueva", sheet ? "OK" : "FALLA");
+const cat = doc.querySelector("#f-cat"); cat.value = cat.options[3].value; cat.dispatchEvent(new w.Event("change")); await sleep(50);
+log("catálogo rellena nombre", doc.querySelector("#f-name").value || "FALLA");
+doc.querySelector("#f-lastWatered").value = "2026-11-20";
+[...doc.querySelectorAll(".sheet .btn")].find(b => b.textContent === "Guardar").click(); await sleep(300);
+doc.querySelector(`nav button[data-v=jardin]`).click(); await sleep(100);
+log("planta nueva en panel", doc.querySelectorAll(".pc").length + " tarjetas");
+doc.querySelector(".pc .ph").click(); await sleep(100);
+log("abrir ficha existente", doc.querySelector(".sheet h2").textContent);
+[...doc.querySelectorAll(".sheet .btn")].find(b => b.textContent === "Cerrar").click(); await sleep(50);
+const rb = [...doc.querySelectorAll(".pc .btn")][0]; rb.click(); await sleep(200);
+log("regar desde tarjeta", doc.querySelector(".toast") ? doc.querySelector(".toast").textContent : "sin aviso");
+log("errores JS", errs.length ? errs.join(" | ") : "ninguno");
+process.exit(errs.length ? 1 : 0);
