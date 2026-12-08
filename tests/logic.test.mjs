@@ -84,3 +84,27 @@ test("avisos: planta sin especie solo informa", () => {
   const a = advice({ place: "exterior", pot: "barro" });
   assert.equal(a.warn, 0); assert.equal(a.items[0].f, "especie");
 });
+
+import { parseCare, carePrompt, GENERIC_W } from "../src/logic.js";
+import { matchCatalog } from "../src/plantnet.js";
+test("ficha de Claude: JSON válido, con texto alrededor y con errores", () => {
+  const c = parseCare('Claro:\n```json\n{"riego":[8,5,4,6],"abono_dias":30,"abono_meses":[4,9],"frio_min":15,"luz":"brillante","ubicacion":"interior","maceta":"plastico","notas":"Agua sin cal."}\n```');
+  assert.deepEqual(c.w, [8, 5, 4, 6]); assert.equal(c.fd, 30); assert.deepEqual(c.fm, [4, 9]); assert.equal(c.fr, 15); assert.equal(c.light, "brillante"); assert.equal(c.pl, "interior");
+  assert.throws(() => parseCare("sin json")); assert.throws(() => parseCare('{"riego":[1,2]}')); assert.throws(() => parseCare('{"riego":[0,5,5,5]}'));
+  assert.deepEqual(parseCare('{"riego":[8,5,4,6],"abono_dias":0,"abono_meses":[4,9]}').fm, [0, 0]);
+});
+test("planta sin catálogo con ficha de Claude recibe recomendaciones", () => {
+  const care = parseCare('{"riego":[8,5,4,6],"abono_dias":30,"abono_meses":[4,9],"frio_min":15,"luz":"brillante","ubicacion":"interior","maceta":"plastico"}');
+  const a = advice({ name: "Calathea", care, place: "exterior", pot: "barro", light: "sol", potL: 2 });
+  assert.equal(a.items.find(i => i.f === "place").k, "warn"); assert.equal(a.items.find(i => i.f === "light").k, "warn"); assert.ok(a.x);
+  assert.ok(carePrompt("Calathea lancifolia", "Goeppertia insignis", "interior").includes("Valencia"));
+  assert.deepEqual(GENERIC_W.interior.length, 4);
+});
+test("PlantNet: sinónimos y género más específico", () => {
+  assert.equal(matchCatalog({ sci: "Goeppertia insignis" }).id, "calathea");
+  assert.equal(matchCatalog({ sci: "Sansevieria cylindrica" }).id, "sansevieria");
+  assert.equal(matchCatalog({ sci: "Dracaena fragrans" }).id, "dracena");
+  assert.equal(matchCatalog({ sci: "Dypsis lutescens" }).id, "palmera");
+  assert.equal(matchCatalog({ sci: "Monstera deliciosa" }).id, "monstera");
+  assert.equal(matchCatalog({ sci: "Quercus robur" }), null);
+});

@@ -1,12 +1,17 @@
 /* Identificación por foto con PlantNet (clave gratuita). Se usa una sola vez, al dar de alta la planta. */
 import { CAT } from "./catalog.js";
 
+/* PlantNet usa nombres aceptados recientes: algunos géneros comunes cambiaron de nombre. */
+const SYN = { goeppertia: "calathea", ctenanthe: "calathea", stromanthe: "calathea", dypsis: "howea" };
 export function matchCatalog(r) {
   if (!r) return null;
   const sci = r.sci.toLowerCase();
   let c = CAT.find(x => x.s.toLowerCase() === sci);
-  if (!c) { const g = sci.split(" ")[0]; c = CAT.find(x => x.s.toLowerCase().split(/[ \/]/)[0] === g); }
-  return c || null;
+  if (c) return c;
+  const g0 = sci.split(" ")[0], g = SYN[g0] || g0;
+  if (g0 === "sansevieria") return CAT.find(x => x.id === "sansevieria");
+  const same = CAT.filter(x => x.s.toLowerCase().split(/[ \/]/)[0] === g);
+  return same.find(x => x.s.split(/[ \/]/).length === 1) || same.find(x => !/ /.test(x.s) || / \//.test(x.s)) || null;
 }
 export async function identify(blob, key) {
   if (!key) throw new Error("Falta la clave de PlantNet. Añádela en Ajustes.");

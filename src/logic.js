@@ -185,7 +185,27 @@ export function lightClasses(text) {
   if (/cualquier/.test(t)) add("semi");
   return c;
 }
-export const findCat = p => (p && p.cat && CAT.find(x => x.id === p.cat)) || (p && p.sci && CAT.find(x => x.s.toLowerCase() === String(p.sci).toLowerCase())) || null;
+/* Ficha de cuidados pedida a Claude para especies que no están en el catálogo: se guarda en p.care y se usa como si fuera del catálogo. */
+const careEntry = p => { const c = p.care, lab = (LIGHTS.find(x => x[0] === c.light) || [])[1] || ""; return { id: "custom", n: p.name || "", s: p.sci || "", pl: c.pl || p.place || "exterior", sun: lab, w: c.w, fd: c.fd, fm: c.fm, fr: c.fr == null ? null : c.fr, nt: c.nt || "", tk: [], st: "" }; };
+export const findCat = p => (p && p.cat && CAT.find(x => x.id === p.cat)) || (p && p.sci && CAT.find(x => x.s.toLowerCase() === String(p.sci).toLowerCase())) || (p && p.care && p.care.w ? careEntry(p) : null);
+export const GENERIC_W = { exterior: [8, 5, 3, 5], interior: [10, 7, 5, 8] };
+export function parseCare(text) {
+  const m = /\{[\s\S]*\}/.exec(String(text || ""));
+  if (!m) throw new Error("No encuentro el bloque { … } en la respuesta pegada.");
+  let j; try { j = JSON.parse(m[0].replace(/[“”]/g, '"')); } catch (e) { throw new Error("La respuesta no es un JSON válido. Pídele a Claude que conteste solo con el bloque."); }
+  const int = (v, lo, hi) => { const n = Math.round(Number(v)); return isFinite(n) && v !== null && v !== "" && n >= lo && n <= hi ? n : null; };
+  const w = Array.isArray(j.riego) && j.riego.length === 4 ? j.riego.map(v => int(v, 1, 90)) : null;
+  if (!w || w.some(x => x == null)) throw new Error("Falta el riego por estación (4 números de días).");
+  const fd = int(j.abono_dias, 0, 180) || 0, fm = Array.isArray(j.abono_meses) ? j.abono_meses.map(v => int(v, 1, 12)) : [];
+  return { w, fd, fm: fd && fm.length === 2 && fm[0] && fm[1] ? fm : [0, 0], fr: int(j.frio_min, -30, 30), light: LIGHTS.some(x => x[0] === j.luz) ? j.luz : "",
+    pl: j.ubicacion === "interior" || j.ubicacion === "exterior" ? j.ubicacion : "", pot: j.maceta === "barro" || j.maceta === "plastico" ? j.maceta : "", nt: String(j.notas || "").slice(0, 300) };
+}
+export function carePrompt(name, sci, place) {
+  return "Necesito la ficha de cuidados de esta planta para mi app de jardín.\nPlanta: " + name + (sci ? " (" + sci + ")" : "") + ". La tengo en " + (place === "interior" ? "interior" : "exterior") + " en Valencia (España): clima mediterráneo y agua del grifo dura, con mucha cal.\n" +
+    "Responde SOLO con un bloque JSON en una línea, sin texto antes ni después, con estas claves:\n" +
+    '{"riego":[invierno,primavera,verano,otoño],"abono_dias":N,"abono_meses":[desde,hasta],"frio_min":N,"luz":"sol|semi|brillante|sombra","ubicacion":"interior|exterior","maceta":"barro|plastico","notas":"lo más importante en menos de 200 caracteres"}\n' +
+    "- riego: días entre riegos en maceta de plástico con sustrato universal.\n- abono_dias: 0 si no necesita abono; abono_meses: números del 1 al 12.\n- frio_min: temperatura mínima en °C bajo la que hay que protegerla.\n- luz: sol = sol directo, semi = semisombra o sol suave, brillante = luz brillante sin sol directo, sombra = sombra o luz indirecta.";
+}
 export function advice(p) {
   const x = findCat(p), items = [], add = (f, k, t, rec) => items.push({ f, k, t, rec: rec || "" });
   const place = p.place === "interior" ? "interior" : "exterior", pot = p.pot || "barro", light = p.light || lightClasses(p.sun)[0] || "";

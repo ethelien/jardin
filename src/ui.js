@@ -6,7 +6,7 @@ import { fetchWeather } from "./weather.js";
 import { replan, permissionState, requestPermission, testNotification, isNative } from "./notify.js";
 import { identify } from "./plantnet.js";
 import { pickPhoto, nativeCamera } from "./camera.js";
-import { shareToClaude, shareFile } from "./share.js";
+import { shareToClaude, shareFile, shareText } from "./share.js";
 
 const S = { plants: {}, weather: null, settings: { notifOn: true, hour: 8, minute: 0, plantnetKey: "" }, view: "hoy", filter: "todas", query: "", sort: "urgencia", sheet: null, selected: new Set(), notif: { state: "?" }, loaded: false };
 const $ = s => document.querySelector(s);
@@ -266,6 +266,23 @@ function drawSheet() {
   const inp = (k, type, val, extra) => { f[k] = el("input", Object.assign({ type, id: "f-" + k, value: val == null ? "" : val }, extra || {})); return f[k]; };
   const sel = (k, opts, val) => { f[k] = el("select", { id: "f-" + k }, opts.map(o => el("option", { value: o[0] }, o[1]))); f[k].value = val; return f[k]; };
   const hero = el("div"), strip = el("div"), statusBox = el("div"), identBox = el("div"), diagBox = el("div"), advBox = el("div", { class: "advice", "aria-live": "polite" });
+  const careTa = el("textarea", { id: "f-care", rows: "3", placeholder: 'Pega aquí la respuesta de Claude: {"riego":[…]}' });
+  const careBox = el("div", { class: "advice care", hidden: true },
+    el("h3", null, "Esta especie no está en el catálogo"),
+    el("p", { class: "hint" }, "Los riegos son genéricos hasta que tenga ficha. Pídesela a Claude: se abre con la pregunta ya escrita; copia su respuesta y pégala aquí."),
+    el("div", { class: "actions", style: "margin:0 0 6px" }, el("button", { class: "btn", type: "button", onclick: async () => {
+      const name = f.name.value.trim(); if (!name) { toast("Pon primero el nombre de la planta"); f.name.focus(); return; }
+      try { await shareText("Ficha de cuidados: " + name, L.carePrompt(name, identBox.dataset.sci || base.sci || "", f.place.value)); toast("Elige Claude. La pregunta también está copiada."); } catch (e) { toast("No se pudo compartir: " + (e.message || e)); }
+    } }, "Pedir ficha a Claude")),
+    fld("Respuesta de Claude", careTa),
+    el("button", { class: "btn ghost", type: "button", onclick: () => {
+      try {
+        const c = L.parseCare(careTa.value); base.care = c;
+        c.w.forEach((n, i) => (f["w" + i].value = n)); f.fertDays.value = c.fd; f.fertFrom.value = c.fm[0] || ""; f.fertTo.value = c.fm[1] || ""; f.frost.value = c.fr == null ? "" : c.fr;
+        if (c.nt) f.notes.value = (f.notes.value ? f.notes.value + "\n" : "") + "Ficha de Claude: " + c.nt;
+        careTa.value = ""; refreshAdvice(); toast("Ficha aplicada: riegos y recomendaciones al día.");
+      } catch (e) { toast(e.message); }
+    } }, "Aplicar ficha"));
   const catSel = isNew ? el("select", { id: "f-cat" }, el("option", { value: "" }, "Otra (personalizada)"), CAT.map(x => el("option", { value: x.id }, x.n))) : null;
   /* El catálogo rellena cuidados (riego, abono, frío, notas); nunca lo que depende de dónde la tengas (ubicación, luz, maceta). */
   const applyCat = (cid, keepWhere) => {
@@ -278,7 +295,7 @@ function drawSheet() {
     const a = L.advice(formPlant(f, base, catChoice)); advBox.textContent = "";
     Object.keys(ADV_FIELDS).forEach(k => ADV_FIELDS[k].forEach(n => { const lab = f[n] && f[n].closest("label"); if (lab) lab.classList.remove("adv-ok", "adv-warn"); }));
     a.items.forEach(i => { const cls = i.k === "ok" ? "ok" : i.k === "info" ? "info" : "warn"; (ADV_FIELDS[i.f] || []).forEach(n => { const lab = f[n] && f[n].closest("label"); if (lab && cls !== "info") lab.classList.add("adv-" + cls); }); });
-    const n = a.warn;
+    careBox.hidden = !!a.x; const n = a.warn;
     advBox.append(el("h3", null, "Recomendado para esta planta", n ? el("span", { class: "pill due" }, "⚠ " + n + (n === 1 ? " aviso" : " avisos")) : (a.x ? el("span", { class: "pill ok" }, "✓ Todo correcto") : null)),
       el("ul", null, a.items.map(i => el("li", { class: "adv-" + (i.k === "ok" ? "ok" : i.k === "info" ? "info" : "warn") }, el("span", { class: "ic", "aria-hidden": "true" }, i.k === "ok" ? "✓" : i.k === "info" ? "ℹ" : "⚠"), el("span", null, i.t)))));
   };
@@ -298,11 +315,15 @@ function drawSheet() {
     el("div", { class: "grid" }, fld("Maceta", sel("pot", [["barro", "Barro"], ["plastico", "Plástico"], ["suelo", "En el suelo"]], base.pot || "barro")), fld("Tamaño (litros)", inp("potL", "number", base.potL || "", { min: "0", step: "0.5", inputmode: "decimal" }))),
     el("label", { class: "field check" }, (f.drain = el("input", { type: "checkbox", id: "f-drain" })), "La maceta tiene agujeros de drenaje"),
     el("label", { class: "field check" }, (f.covered = el("input", { type: "checkbox", id: "f-covered" })), "Está a cubierto: no le llega la lluvia"),
-    advBox, more,
+    advBox, careBox, more,
     base.sunTip ? el("p", { class: "note" }, base.sunTip) : null);
   f.covered.checked = !!base.covered; f.drain.checked = base.drain !== false; f.notes.value = base.notes || "";
   if (catSel) catSel.addEventListener("change", () => applyCat(catSel.value));
   ["place", "light", "pot", "potL", "drain", "covered", "w0", "w1", "w2", "w3"].forEach(n => f[n].addEventListener(f[n].type === "checkbox" || f[n].tagName === "SELECT" ? "change" : "input", refreshAdvice));
+  f.place.addEventListener("change", () => { /* sin ficha, los riegos genéricos siguen a la ubicación */
+    if (catChoice || base.care) return; const v = [0, 1, 2, 3].map(i => Number(f["w" + i].value));
+    if (Object.keys(L.GENERIC_W).some(k => L.GENERIC_W[k].every((n, i) => n === v[i]))) { L.GENERIC_W[f.place.value].forEach((n, i) => (f["w" + i].value = n)); refreshAdvice(); }
+  });
   refreshAdvice();
 
   /* Fotos: cámara y galería nativas; en el navegador se usan dos <input>. */
@@ -343,8 +364,8 @@ function drawSheet() {
             const m = CAT.find(x => x.s.toLowerCase() === r.sci.toLowerCase()) || (r === identResult.results[0] ? identResult.match : null);
             const tag = "Identificada con PlantNet: " + r.sci + " (" + Math.round(r.score * 100) + " %)";
             if (m) { applyCat(m.id, true); f.name.value = r.common[0] || m.n; f.notes.value = (f.notes.value ? f.notes.value + "\n" : "") + tag; }
-            else { catChoice = null; if (catSel) catSel.value = ""; f.name.value = r.common[0] || r.sci; f.notes.value = tag + ". No está en el catálogo: intervalos de riego genéricos, ajústalos."; }
-            identBox.dataset.sci = r.sci; base.sci = r.sci; refreshAdvice(); toast(m ? "Cuidados rellenados. Ubicación, luz y maceta las pones tú." : "Especie fuera del catálogo: revisa los intervalos.");
+            else { catChoice = null; if (catSel) catSel.value = ""; f.name.value = r.common[0] || r.sci; f.notes.value = tag + ". No está en el catálogo: pide su ficha a Claude."; }
+            identBox.dataset.sci = r.sci; base.sci = r.sci; refreshAdvice(); toast(m ? "Cuidados rellenados. Ubicación, luz y maceta las pones tú." : "Especie fuera del catálogo: pide su ficha a Claude más abajo.");
           } }, (r.common[0] || r.sci) + " · " + Math.round(r.score * 100) + " %"))));
         idBtn.textContent = "Identificada";
       } catch (e) { toast(e.message || "No se pudo identificar"); idBtn.disabled = false; idBtn.textContent = "Identificar con PlantNet"; }

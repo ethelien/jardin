@@ -33,3 +33,9 @@ export async function shareFile(name, text, title) {
   await Share.share({ title, files: [uri], dialogTitle: title });
   return true;
 }
+export async function shareText(title, text) {
+  try { if (navigator.clipboard) await navigator.clipboard.writeText(text); } catch (e) { /* sin portapapeles */ }
+  if (!Capacitor.isNativePlatform()) return { mode: "copiado" };
+  await Share.share({ title, text, dialogTitle: title });
+  return { mode: "compartido" };
+}
