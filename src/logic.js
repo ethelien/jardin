@@ -169,3 +169,49 @@ export function planNotifications(plants, weather, now, opts) {
   return out;
 }
 export { CAT, MONTHS, SEASONS };
+
+/* ---------- Recomendaciones según la especie ----------
+   Se comparan los datos de la planta (ubicación, luz, maceta, drenaje, frío, riegos) con lo que pide su especie. */
+export const LIGHTS = [["sol", "Sol directo"], ["semi", "Semisombra o sol suave"], ["brillante", "Luz brillante sin sol directo"], ["sombra", "Sombra o luz indirecta"]];
+export function lightClasses(text) {
+  const t = (text || "").toLowerCase(), s = t.replace(/sin sol( directo| fuerte)?/g, ""), c = [];
+  const add = k => { if (c.indexOf(k) < 0) c.push(k); };
+  if (/\bsol\b/.test(s)) add(/sol suave/.test(s) ? "semi" : "sol");
+  if (/semisombra|sol de mañana/.test(s)) add("semi");
+  if (/sol de mañana/.test(s)) add("sol");
+  if (/brillante/.test(t)) add("brillante");
+  if (/(^|[^a-z])sombra|indirecta|tenue|cualquier/.test(s)) add("sombra");
+  if (/sombra luminosa|cualquier/.test(t)) add("brillante");
+  if (/cualquier/.test(t)) add("semi");
+  return c;
+}
+export const findCat = p => (p && p.cat && CAT.find(x => x.id === p.cat)) || (p && p.sci && CAT.find(x => x.s.toLowerCase() === String(p.sci).toLowerCase())) || null;
+export function advice(p) {
+  const x = findCat(p), items = [], add = (f, k, t, rec) => items.push({ f, k, t, rec: rec || "" });
+  const place = p.place === "interior" ? "interior" : "exterior", pot = p.pot || "barro", light = p.light || lightClasses(p.sun)[0] || "";
+  if (!x) add("especie", "info", "Elige la especie del catálogo, o identifícala con la foto, para ver qué ubicación, luz y maceta le convienen.");
+  if (x) {
+    add("place", place === x.pl ? "ok" : "warn", place === x.pl ? "Ubicación adecuada: " + place + "." : "Esta planta va mejor en " + x.pl + ".", x.pl);
+    const ok = lightClasses(x.sun), lt = x.sun.toLowerCase();
+    if (ok.length && light) add("light", ok.indexOf(light) >= 0 ? "ok" : "warn", ok.indexOf(light) >= 0 ? "Luz adecuada." : "Pide " + lt + ".", lt);
+    else if (ok.length) add("light", "info", "Pide " + lt + ". Indica la luz que recibe para comprobarlo.", lt);
+  }
+  if (pot === "suelo") { if (place === "interior") add("pot", "warn", "En interior lo normal es maceta con plato.", "maceta"); }
+  else if (x) {
+    const summer = x.w[2];
+    if (summer >= 7) add("pot", pot === "barro" ? "ok" : "warn", pot === "barro" ? "Barro: drena y se seca rápido, lo que esta planta pide." : "Tolera mal el exceso de humedad: mejor barro y sustrato muy drenante.", "barro");
+    else if (summer <= 3 && place === "exterior") add("pot", pot === "plastico" ? "ok" : "warn", pot === "plastico" ? "Plástico: retiene la humedad que esta planta pide en verano." : "Pide mucha agua y el barro se seca enseguida con el calor de Valencia: mejor plástico o esmaltada, o riega más a menudo.", "plástico o esmaltada");
+    else add("pot", "ok", "Barro o plástico valen para esta planta.");
+  }
+  const L = Number(p.potL) || 0;
+  if (!L && pot !== "suelo") add("size", "info", "Indica los litros de la maceta para calcular cuánta agua dar.");
+  else if (L && place === "exterior" && L < 2 && pot !== "suelo") add("size", "warn", "Una maceta de menos de 2 L se seca y se calienta en horas en verano.", "3 L o más");
+  else if (L) add("size", "ok", "Tamaño de maceta razonable.");
+  if (p.drain === false) add("drain", "bad", "Sin agujeros de drenaje el agua se encharca y pudre las raíces. Haz agujeros o usa una maceta con drenaje dentro de la decorativa.", "con drenaje");
+  if (x && x.fr != null && x.fr >= 2 && place === "exterior") add("cold", p.covered ? "ok" : "warn", p.covered ? "A cubierto del frío." : "Sensible al frío (protégela si baja de " + x.fr + " °C): en enero y febrero Valencia puede acercarse a eso.", "a cubierto o con protección");
+  if (x && p.water && p.water.length === 4) {
+    const off = p.water.some((d, i) => d > 0 && Math.max(d, x.w[i]) / Math.min(d, x.w[i]) >= 1.8);
+    if (off) add("water", "warn", "Tus intervalos de riego se alejan de lo recomendado (" + x.w.join(" / ") + " días por estación).", x.w.join(" / ") + " días");
+  }
+  return { items, warn: items.filter(i => i.k === "warn" || i.k === "bad").length, x };
+}

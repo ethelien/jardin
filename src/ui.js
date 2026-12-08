@@ -5,6 +5,7 @@ import * as DB from "./db.js";
 import { fetchWeather } from "./weather.js";
 import { replan, permissionState, requestPermission, testNotification, isNative } from "./notify.js";
 import { identify } from "./plantnet.js";
+import { pickPhoto, nativeCamera } from "./camera.js";
 import { shareToClaude, shareFile } from "./share.js";
 
 const S = { plants: {}, weather: null, settings: { notifOn: true, hour: 8, minute: 0, plantnetKey: "" }, view: "hoy", filter: "todas", query: "", sort: "urgencia", sheet: null, selected: new Set(), notif: { state: "?" }, loaded: false };
@@ -122,7 +123,8 @@ function plantCard(id, p, c) {
   const s = L.waterStatus(p, c), ph = mainPhoto(p);
   const cb = el("input", { type: "checkbox", class: "sel", "aria-label": "Seleccionar " + p.name }); cb.checked = S.selected.has(id);
   cb.addEventListener("change", () => { cb.checked ? S.selected.add(id) : S.selected.delete(id); drawSelbar(); });
-  return el("div", { class: "pc" }, cb,
+  const nAdv = L.advice(p).warn;
+  return el("div", { class: "pc" }, cb, nAdv ? el("span", { class: "mark", role: "img", "aria-label": nAdv + " avisos de cuidado", title: "Revisa su ficha: " + nAdv + (nAdv === 1 ? " aviso" : " avisos") }, "⚠ " + nAdv) : null,
     el("div", { class: "ph", onclick: () => openSheet(id), role: "button", "aria-label": "Abrir " + p.name }, ph ? imgEl("thumbs", ph) : (p.name || "?").charAt(0).toUpperCase()),
     el("div", { class: "body" }, el("h3", { onclick: () => openSheet(id) }, p.name),
       el("div", { class: "meta" }, (p.place === "interior" ? "Interior" : "Exterior") + (p.spot ? " · " + p.spot : "")),
@@ -247,41 +249,64 @@ function weatherLine() {
   const n = c.wDay(1);
   return "Hoy en Valencia: máx " + Math.round(w.high) + "°, mín " + Math.round(w.low) + "°, lluvia " + w.rain + " %." + (n ? " Mañana: máx " + Math.round(n.high) + "°, mín " + Math.round(n.low) + "°, lluvia " + n.rain + " %." : "");
 }
+function formPlant(f, base, catChoice) {
+  const num = (k, d) => { const n = parseInt(f[k].value, 10); return isFinite(n) ? n : d; };
+  const light = f.light.value, lab = (L.LIGHTS.find(x => x[0] === light) || [])[1] || "";
+  return Object.assign({}, base, { cat: catChoice ? catChoice.id : base.cat || "", sci: base.sci || (catChoice ? catChoice.s : ""), place: f.place.value, spot: f.spot.value.trim(), light, sun: lab, pot: f.pot.value,
+    potL: parseFloat(f.potL.value) || 0, drain: f.drain.checked, covered: f.covered.checked, lastWatered: f.lastWatered.value || "", water: [0, 1, 2, 3].map(i => Math.max(1, num("w" + i, 7))),
+    fertDays: num("fertDays", 0), fertFrom: num("fertFrom", 0), fertTo: num("fertTo", 0), frost: f.frost.value === "" ? null : Number(f.frost.value), notes: f.notes.value.trim() });
+}
+const ADV_FIELDS = { place: ["place"], light: ["light"], pot: ["pot"], size: ["potL"], drain: ["drain"], cold: ["covered"], water: ["w0", "w1", "w2", "w3"] };
 function drawSheet() {
   const id = S.sheet.id, isNew = !id, c = C();
-  const base = isNew ? Object.assign({}, OTHER, { name: "", place: "exterior", pot: "barro", water: OTHER.w.slice(), fertDays: 0, tasks: [], log: [], photos: [] }) : S.plants[id];
+  const base = isNew ? Object.assign({}, OTHER, { name: "", place: "exterior", pot: "barro", drain: true, water: OTHER.w.slice(), fertDays: 0, tasks: [], log: [], photos: [] }) : S.plants[id];
   if (!base) { closeSheet(); return; }
   const cur = () => (isNew ? base : S.plants[id] || base);
   const f = {}; let newPhoto = null, catChoice = null, identified = false, identResult = null;
   const inp = (k, type, val, extra) => { f[k] = el("input", Object.assign({ type, id: "f-" + k, value: val == null ? "" : val }, extra || {})); return f[k]; };
   const sel = (k, opts, val) => { f[k] = el("select", { id: "f-" + k }, opts.map(o => el("option", { value: o[0] }, o[1]))); f[k].value = val; return f[k]; };
-  const fileIn = el("input", { type: "file", accept: "image/*", style: "display:none", id: "f-file" });
-  const hero = el("div"), strip = el("div"), statusBox = el("div"), identBox = el("div"), diagBox = el("div");
+  const hero = el("div"), strip = el("div"), statusBox = el("div"), identBox = el("div"), diagBox = el("div"), advBox = el("div", { class: "advice", "aria-live": "polite" });
   const catSel = isNew ? el("select", { id: "f-cat" }, el("option", { value: "" }, "Otra (personalizada)"), CAT.map(x => el("option", { value: x.id }, x.n))) : null;
+  /* El catálogo rellena cuidados (riego, abono, frío, notas); nunca lo que depende de dónde la tengas (ubicación, luz, maceta). */
   const applyCat = (cid, keepWhere) => {
     const x = CAT.find(y => y.id === cid) || OTHER; catChoice = cid && CAT.find(y => y.id === cid) ? x : null; if (catSel) catSel.value = catChoice ? x.id : "";
-    if (catChoice) f.name.value = x.n; if (!keepWhere) f.place.value = x.pl; f.sun.value = x.sun;
+    if (catChoice) f.name.value = x.n; if (!keepWhere) f.place.value = x.pl;
     x.w.forEach((n, i) => (f["w" + i].value = n)); f.fertDays.value = x.fd; f.fertFrom.value = x.fm[0] || ""; f.fertTo.value = x.fm[1] || "";
-    f.frost.value = x.fr == null ? "" : x.fr; f.notes.value = x.nt; if (!keepWhere) f.pot.value = x.pl === "exterior" ? "barro" : "plastico";
+    f.frost.value = x.fr == null ? "" : x.fr; f.notes.value = x.nt; refreshAdvice();
   };
-  const body = el("div", null,
-    isNew ? fld("Elegir del catálogo (rellena intervalos y cuidados)", catSel) : null,
-    fld("Nombre", inp("name", "text", base.name)),
-    el("div", { class: "grid" }, fld("Ubicación", sel("place", [["exterior", "Exterior"], ["interior", "Interior"]], base.place)), fld("Sitio concreto", inp("spot", "text", base.spot, { placeholder: "Terraza, salón…" }))),
-    fld("Luz y sol", inp("sun", "text", base.sun)),
-    el("div", { class: "grid" }, fld("Maceta", sel("pot", [["barro", "Barro"], ["plastico", "Plástico"], ["suelo", "En el suelo"]], base.pot || "barro")), fld("Tamaño de maceta (litros)", inp("potL", "number", base.potL || "", { min: "0", step: "0.5", inputmode: "decimal" }))),
+  const refreshAdvice = () => {
+    const a = L.advice(formPlant(f, base, catChoice)); advBox.textContent = "";
+    Object.keys(ADV_FIELDS).forEach(k => ADV_FIELDS[k].forEach(n => { const lab = f[n] && f[n].closest("label"); if (lab) lab.classList.remove("adv-ok", "adv-warn"); }));
+    a.items.forEach(i => { const cls = i.k === "ok" ? "ok" : i.k === "info" ? "info" : "warn"; (ADV_FIELDS[i.f] || []).forEach(n => { const lab = f[n] && f[n].closest("label"); if (lab && cls !== "info") lab.classList.add("adv-" + cls); }); });
+    const n = a.warn;
+    advBox.append(el("h3", null, "Recomendado para esta planta", n ? el("span", { class: "pill due" }, "⚠ " + n + (n === 1 ? " aviso" : " avisos")) : (a.x ? el("span", { class: "pill ok" }, "✓ Todo correcto") : null)),
+      el("ul", null, a.items.map(i => el("li", { class: "adv-" + (i.k === "ok" ? "ok" : i.k === "info" ? "info" : "warn") }, el("span", { class: "ic", "aria-hidden": "true" }, i.k === "ok" ? "✓" : i.k === "info" ? "ℹ" : "⚠"), el("span", null, i.t)))));
+  };
+  const more = el("details", { class: "more" }, el("summary", null, "Riego, abonado, frío y notas"),
     fld("Último riego", inp("lastWatered", "date", base.lastWatered || "")),
     el("div", { class: "meta" }, "Días entre riegos por estación"),
-    el("div", { class: "grid", style: "grid-template-columns:repeat(4,1fr)" }, SEASONS.map((s, i) => fld(s.charAt(0).toUpperCase() + s.slice(1), inp("w" + i, "number", (base.water || [])[i], { min: "1", inputmode: "numeric" })))),
-    el("div", { class: "grid" }, fld("Abonar cada (días, 0 = no)", inp("fertDays", "number", base.fertDays || 0, { min: "0", inputmode: "numeric" })), fld("Proteger si la mínima baja de (°C)", inp("frost", "number", base.frost == null ? "" : base.frost, { step: "1" }))),
-    el("div", { class: "grid" }, fld("Abonar desde el mes", inp("fertFrom", "number", base.fertFrom || "", { min: "1", max: "12" })), fld("hasta el mes", inp("fertTo", "number", base.fertTo || "", { min: "1", max: "12" }))),
+    el("div", { class: "grid4" }, SEASONS.map((s, i) => fld(s.charAt(0).toUpperCase() + s.slice(1), inp("w" + i, "number", (base.water || [])[i], { min: "1", inputmode: "numeric" })))),
+    el("div", { class: "grid" }, fld("Abonar cada (días, 0 = no)", inp("fertDays", "number", base.fertDays || 0, { min: "0", inputmode: "numeric" })), fld("Proteger si la mínima baja de (°C)", inp("frost", "number", base.frost == null ? "" : base.frost, { step: "1", inputmode: "numeric" }))),
+    el("div", { class: "grid" }, fld("Abonar desde el mes", inp("fertFrom", "number", base.fertFrom || "", { min: "1", max: "12", inputmode: "numeric" })), fld("hasta el mes", inp("fertTo", "number", base.fertTo || "", { min: "1", max: "12", inputmode: "numeric" }))),
+    fld("Notas", (f.notes = el("textarea", { id: "f-notes", rows: "3" }))));
+  const body = el("div", null,
+    isNew ? fld("Especie del catálogo (rellena riego, abono y cuidados)", catSel) : null,
+    fld("Nombre", inp("name", "text", base.name, { autocomplete: "off" })),
+    el("h3", { class: "sect" }, "Dónde está"),
+    el("div", { class: "grid" }, fld("Ubicación", sel("place", [["exterior", "Exterior"], ["interior", "Interior"]], base.place)), fld("Sitio concreto", inp("spot", "text", base.spot, { placeholder: "Terraza, salón…", autocomplete: "off" }))),
+    fld("Luz que recibe", sel("light", [["", "Sin indicar"]].concat(L.LIGHTS), base.light || L.lightClasses(base.sun)[0] || "")),
+    el("div", { class: "grid" }, fld("Maceta", sel("pot", [["barro", "Barro"], ["plastico", "Plástico"], ["suelo", "En el suelo"]], base.pot || "barro")), fld("Tamaño (litros)", inp("potL", "number", base.potL || "", { min: "0", step: "0.5", inputmode: "decimal" }))),
+    el("label", { class: "field check" }, (f.drain = el("input", { type: "checkbox", id: "f-drain" })), "La maceta tiene agujeros de drenaje"),
     el("label", { class: "field check" }, (f.covered = el("input", { type: "checkbox", id: "f-covered" })), "Está a cubierto: no le llega la lluvia"),
-    fld("Notas", (f.notes = el("textarea", { id: "f-notes", rows: "3" }))),
+    advBox, more,
     base.sunTip ? el("p", { class: "note" }, base.sunTip) : null);
-  f.covered.checked = !!base.covered; f.notes.value = base.notes || "";
+  f.covered.checked = !!base.covered; f.drain.checked = base.drain !== false; f.notes.value = base.notes || "";
   if (catSel) catSel.addEventListener("change", () => applyCat(catSel.value));
+  ["place", "light", "pot", "potL", "drain", "covered", "w0", "w1", "w2", "w3"].forEach(n => f[n].addEventListener(f[n].type === "checkbox" || f[n].tagName === "SELECT" ? "change" : "input", refreshAdvice));
+  refreshAdvice();
 
-  /* Fotos */
+  /* Fotos: cámara y galería nativas; en el navegador se usan dos <input>. */
+  const fileG = el("input", { type: "file", accept: "image/*", style: "display:none", id: "f-file" }), fileC = el("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none", id: "f-cam" });
   const drawPhotos = () => {
     hero.textContent = ""; strip.textContent = "";
     const m = isNew ? (newPhoto && newPhoto.id) : mainPhoto(cur());
@@ -293,16 +318,20 @@ function drawSheet() {
       return el("figure", null, im, el("div", null, L.fmt(x.d, { day: "numeric", month: "short" })));
     })));
   };
-  fileIn.addEventListener("change", async () => {
-    const file = fileIn.files && fileIn.files[0]; if (!file) return;
+  const addPhoto = async file => {
     try {
       toast("Guardando foto…"); const up = await storePhoto(file);
       if (isNew) { newPhoto = up; S.sheet.orphans.push(up.id); drawPhotos(); if (idBtn && !identified) idBtn.disabled = false; }
       else { const photos = (cur().photos || []).slice(-29); photos.push({ id: up.id, d: L.iso(new Date()) }); await savePlant(id, { photos, photo: up.id }); drawPhotos(); if (shareBtn) shareBtn.disabled = false; toast("Foto guardada en el historial"); }
     } catch (e) { toast("No se pudo guardar la foto"); }
-    fileIn.value = "";
-  });
-  const photoBtn = el("button", { class: "btn ghost", type: "button", onclick: () => fileIn.click() }, "Añadir foto");
+  };
+  [fileG, fileC].forEach(inpt => inpt.addEventListener("change", async () => { const file = inpt.files && inpt.files[0]; if (file) await addPhoto(file); inpt.value = ""; }));
+  const getPhoto = async src => {
+    try { const b = await pickPhoto(src); if (b) await addPhoto(b); else if (!nativeCamera()) (src === "camera" ? fileC : fileG).click(); }
+    catch (e) { toast(e.message); }
+  };
+  const camBtn = el("button", { class: "btn", type: "button", onclick: () => getPhoto("camera") }, "📷 Hacer foto");
+  const galBtn = el("button", { class: "btn ghost", type: "button", onclick: () => getPhoto("gallery") }, "Galería");
   let idBtn = null, shareBtn = null;
   if (isNew) {
     idBtn = el("button", { class: "btn ghost", type: "button", disabled: true, onclick: async () => {
@@ -315,7 +344,7 @@ function drawSheet() {
             const tag = "Identificada con PlantNet: " + r.sci + " (" + Math.round(r.score * 100) + " %)";
             if (m) { applyCat(m.id, true); f.name.value = r.common[0] || m.n; f.notes.value = (f.notes.value ? f.notes.value + "\n" : "") + tag; }
             else { catChoice = null; if (catSel) catSel.value = ""; f.name.value = r.common[0] || r.sci; f.notes.value = tag + ". No está en el catálogo: intervalos de riego genéricos, ajústalos."; }
-            identBox.dataset.sci = r.sci; toast(m ? "Cuidados rellenados. Ubicación y maceta no se tocan." : "Especie fuera del catálogo: revisa los intervalos.");
+            identBox.dataset.sci = r.sci; base.sci = r.sci; refreshAdvice(); toast(m ? "Cuidados rellenados. Ubicación, luz y maceta las pones tú." : "Especie fuera del catálogo: revisa los intervalos.");
           } }, (r.common[0] || r.sci) + " · " + Math.round(r.score * 100) + " %"))));
         idBtn.textContent = "Identificada";
       } catch (e) { toast(e.message || "No se pudo identificar"); idBtn.disabled = false; idBtn.textContent = "Identificar con PlantNet"; }
@@ -347,16 +376,9 @@ function drawSheet() {
   if (!isNew) delBtn = el("button", { class: "btn danger", onclick: () => { if (delBtn.dataset.sure) { S.sheet.orphans = []; removePlant(id); closeSheet(); } else { delBtn.dataset.sure = "1"; delBtn.textContent = "Confirmar borrado"; } } }, "Borrar");
 
   const doSave = async again => {
-    const name = f.name.value.trim(); if (!name) { toast("Pon un nombre a la planta"); return; }
-    const num = (k, d) => { const n = parseInt(f[k].value, 10); return isFinite(n) ? n : d; };
-    const cat = isNew && catChoice ? catChoice : null;
-    const init = isNew ? { tasks: cat ? cat.tk : [], sci: identBox.dataset.sci || (cat ? cat.s : ""), sunTip: cat ? cat.st : "", log: [], done: {}, photos: newPhoto ? [{ id: newPhoto.id, d: L.iso(new Date()) }] : [], photo: newPhoto ? newPhoto.id : "", identified } : {};
-    const data = Object.assign({}, isNew ? init : cur(), {
-      name, place: f.place.value, spot: f.spot.value.trim(), sun: f.sun.value.trim(), pot: f.pot.value, potL: parseFloat(f.potL.value) || 0,
-      lastWatered: f.lastWatered.value || "", water: [0, 1, 2, 3].map(i => Math.max(1, num("w" + i, 7))),
-      fertDays: num("fertDays", 0), fertFrom: num("fertFrom", 0), fertTo: num("fertTo", 0),
-      frost: f.frost.value === "" ? null : Number(f.frost.value), covered: f.covered.checked, notes: f.notes.value.trim()
-    });
+    const name = f.name.value.trim(); if (!name) { toast("Pon un nombre a la planta"); f.name.focus(); return; }
+    const init = isNew ? { tasks: catChoice ? catChoice.tk : [], sunTip: catChoice ? catChoice.st : "", log: [], done: {}, photos: newPhoto ? [{ id: newPhoto.id, d: L.iso(new Date()) }] : [], photo: newPhoto ? newPhoto.id : "", identified } : {};
+    const data = Object.assign(formPlant(f, Object.assign({}, isNew ? base : cur(), init, { sci: identBox.dataset.sci || (isNew ? "" : cur().sci) }), catChoice), { name });
     S.sheet.orphans = [];
     await savePlant(isNew ? "p" + Date.now().toString(36) : id, data, true); toast("Guardado");
     if (again) { S.sheet = { id: null, orphans: [] }; drawSheet(); } else closeSheet();
@@ -364,11 +386,13 @@ function drawSheet() {
   const layer = $("#layer"); layer.textContent = "";
   layer.append(el("div", { class: "sheet-bg", onclick: e => { if (e.target.classList.contains("sheet-bg")) closeSheet(); } },
     el("div", { class: "sheet", role: "dialog", "aria-label": isNew ? "Nueva planta" : base.name },
-      el("h2", null, isNew ? "Nueva planta" : base.name), hero, fileIn,
-      el("div", { class: "actions", style: "margin:0 0 8px" }, photoBtn, idBtn, shareBtn), identBox, strip, statusBox, diagBox, body, logs,
-      el("div", { class: "actions" }, el("button", { class: "btn", onclick: () => doSave(false) }, "Guardar"),
-        isNew ? el("button", { class: "btn ghost", onclick: () => doSave(true) }, "Guardar y añadir otra") : el("button", { class: "btn ghost", onclick: () => { doWater(id); closeSheet(); } }, "Regada hoy"),
-        delBtn, el("button", { class: "btn ghost", onclick: closeSheet }, "Cerrar")))));
+      el("div", { class: "sheet-body" },
+        el("h2", null, isNew ? "Nueva planta" : base.name), hero, fileG, fileC,
+        el("div", { class: "actions photo-actions" }, camBtn, galBtn, idBtn, shareBtn), identBox, strip, statusBox, diagBox, body, logs,
+        delBtn ? el("div", { class: "actions" }, delBtn) : null),
+      el("div", { class: "sheet-foot" }, el("button", { class: "btn", onclick: () => doSave(false) }, "Guardar"),
+        isNew ? el("button", { class: "btn ghost", onclick: () => doSave(true) }, "Guardar y otra") : el("button", { class: "btn ghost", onclick: () => { doWater(id); closeSheet(); } }, "Regada hoy"),
+        el("button", { class: "btn ghost", onclick: closeSheet }, "Cerrar")))));
 }
 
 /* ---------- Render y arranque ---------- */

@@ -60,3 +60,27 @@ test("dayReport agrupa", () => {
   const r = dayReport({ a: mk({ lastWatered: "2026-11-20" }), b: mk({ lastWatered: "2026-12-01" }) }, makeCtx(today, null));
   assert.equal(r.water.length, 1); assert.equal(r.hold.length, 0);
 });
+
+import { advice, lightClasses } from "../src/logic.js";
+test("luz: textos del catálogo", () => {
+  assert.deepEqual(lightClasses("Sol directo"), ["sol"]);
+  assert.ok(lightClasses("Luz brillante sin sol directo").indexOf("sol") < 0);
+  assert.ok(lightClasses("Sol directo o semisombra luminosa").indexOf("semi") >= 0);
+  assert.ok(lightClasses("Semisombra").indexOf("sombra") < 0);
+});
+test("avisos: jazmín en barro al exterior", () => {
+  const a = advice({ sci: "Jasminum polyanthum", place: "exterior", pot: "barro", sun: "Sol directo", potL: 12, water: [6, 4, 3, 4] });
+  assert.equal(a.items.find(i => i.f === "place").k, "ok");
+  assert.equal(a.items.find(i => i.f === "pot").k, "warn");
+  assert.equal(a.items.find(i => i.f === "light").k, "ok");
+});
+test("avisos: lavanda en plástico, sin drenaje y maceta pequeña", () => {
+  const a = advice({ cat: "lavanda", place: "exterior", pot: "plastico", light: "sombra", potL: 1, drain: false, water: [16, 10, 7, 10] });
+  const k = f => a.items.find(i => i.f === f).k;
+  assert.equal(k("pot"), "warn"); assert.equal(k("light"), "warn"); assert.equal(k("size"), "warn"); assert.equal(k("drain"), "bad");
+  assert.ok(a.warn >= 4);
+});
+test("avisos: planta sin especie solo informa", () => {
+  const a = advice({ place: "exterior", pot: "barro" });
+  assert.equal(a.warn, 0); assert.equal(a.items[0].f, "especie");
+});
