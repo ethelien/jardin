@@ -2,8 +2,16 @@
   "appId": "es.freelanceseo.jardin",
   "appName": "Jardín Valencia",
   "webDir": "www",
-  "android": { "allowMixedContent": false },
+  "android": {
+    "allowMixedContent": false
+  },
   "plugins": {
-    "LocalNotifications": { "smallIcon": "ic_stat_jardin", "iconColor": "#0E6B63" }
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_jardin",
+      "iconColor": "#0E6B63"
+    },
+    "CapacitorHttp": {
+      "enabled": true
+    }
   }
 }

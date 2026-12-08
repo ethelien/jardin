@@ -17,7 +17,7 @@ export async function identify(blob, key) {
   let r;
   try { r = await fetch(url, { method: "POST", body: fd }); } catch (e) { throw new Error("No se pudo conectar con PlantNet. Comprueba la conexión."); }
   if (r.status === 404) throw new Error("PlantNet no reconoce una planta en la foto. Prueba con una foto más cercana de hoja o flor.");
-  if (r.status === 401 || r.status === 403) throw new Error("PlantNet rechazó la clave. Revísala en Ajustes.");
+  if (r.status === 401 || r.status === 403) throw new Error("PlantNet rechazó la clave (error " + r.status + "). Revísala en Ajustes.");
   if (r.status === 429) throw new Error("Has agotado las identificaciones de hoy en PlantNet.");
   if (!r.ok) throw new Error("PlantNet respondió " + r.status + ".");
   const j = await r.json();
