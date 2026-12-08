@@ -258,11 +258,11 @@ function drawSheet() {
   const fileIn = el("input", { type: "file", accept: "image/*", style: "display:none", id: "f-file" });
   const hero = el("div"), strip = el("div"), statusBox = el("div"), identBox = el("div"), diagBox = el("div");
   const catSel = isNew ? el("select", { id: "f-cat" }, el("option", { value: "" }, "Otra (personalizada)"), CAT.map(x => el("option", { value: x.id }, x.n))) : null;
-  const applyCat = cid => {
+  const applyCat = (cid, keepWhere) => {
     const x = CAT.find(y => y.id === cid) || OTHER; catChoice = cid && CAT.find(y => y.id === cid) ? x : null; if (catSel) catSel.value = catChoice ? x.id : "";
-    if (catChoice) f.name.value = x.n; f.place.value = x.pl; f.sun.value = x.sun;
+    if (catChoice) f.name.value = x.n; if (!keepWhere) f.place.value = x.pl; f.sun.value = x.sun;
     x.w.forEach((n, i) => (f["w" + i].value = n)); f.fertDays.value = x.fd; f.fertFrom.value = x.fm[0] || ""; f.fertTo.value = x.fm[1] || "";
-    f.frost.value = x.fr == null ? "" : x.fr; f.notes.value = x.nt; f.pot.value = x.pl === "exterior" ? "barro" : "plastico";
+    f.frost.value = x.fr == null ? "" : x.fr; f.notes.value = x.nt; if (!keepWhere) f.pot.value = x.pl === "exterior" ? "barro" : "plastico";
   };
   const body = el("div", null,
     isNew ? fld("Elegir del catálogo (rellena intervalos y cuidados)", catSel) : null,
@@ -312,9 +312,10 @@ function drawSheet() {
         identBox.textContent = ""; identBox.append(el("p", { class: "hint" }, "PlantNet propone (elige una; solo se identifica una vez):"),
           el("div", { class: "res" }, identResult.results.map(r => el("button", { class: "chip", type: "button", onclick: () => {
             const m = CAT.find(x => x.s.toLowerCase() === r.sci.toLowerCase()) || (r === identResult.results[0] ? identResult.match : null);
-            if (m) applyCat(m.id); else f.name.value = r.common[0] || r.sci;
-            if (!m && !f.name.value) f.name.value = r.sci; if (m) f.name.value = r.common[0] || m.n;
-            f.notes.value = (f.notes.value ? f.notes.value + "\n" : "") + "Identificada con PlantNet: " + r.sci + " (" + Math.round(r.score * 100) + " %)"; identBox.dataset.sci = r.sci; toast("Datos rellenados. Revísalos.");
+            const tag = "Identificada con PlantNet: " + r.sci + " (" + Math.round(r.score * 100) + " %)";
+            if (m) { applyCat(m.id, true); f.name.value = r.common[0] || m.n; f.notes.value = (f.notes.value ? f.notes.value + "\n" : "") + tag; }
+            else { catChoice = null; if (catSel) catSel.value = ""; f.name.value = r.common[0] || r.sci; f.notes.value = tag + ". No está en el catálogo: intervalos de riego genéricos, ajústalos."; }
+            identBox.dataset.sci = r.sci; toast(m ? "Cuidados rellenados. Ubicación y maceta no se tocan." : "Especie fuera del catálogo: revisa los intervalos.");
           } }, (r.common[0] || r.sci) + " · " + Math.round(r.score * 100) + " %"))));
         idBtn.textContent = "Identificada";
       } catch (e) { toast(e.message || "No se pudo identificar"); idBtn.disabled = false; idBtn.textContent = "Identificar con PlantNet"; }
